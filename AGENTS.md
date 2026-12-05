@@ -145,6 +145,8 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | Path | What |
 |---|---|
 | `submission.py` | Judge adapter — currently a **stub** (`NotImplementedError`) |
+| `engine/oracle.py` | Ground-truth oracle: `greedy_token`, model-agnostic `oracle_generate(stepper, …)`, `HFStepper` (single-request DynamicCache), CLI `python -m engine.oracle` → `results/oracle-public.json` |
+| `tests/test_oracle.py` | Canary + tie-break + chunking + envelope tests; `python -m tests.test_oracle` (runs without torch) |
 | `public-workloads.json` | Practice traces (text records, lengths, offsets, `steady` flags) |
 | `public-inputs.json` | Tokenized practice traces (generated; convenience copy). LF sha256 `ea026d4b…54f25` |
 | `benchmark/prepare_inputs.py` | Tokenizes workloads with the pinned tokenizer (no special tokens; repeat+truncate) |
@@ -157,6 +159,9 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 
 - 2026-12-05: Kit committed and pushed. `public-inputs.json` generated locally and committed.
   Colab T4 environment set up and verified via notebook cells 1–3.
+- 2026-12-05: Oracle written (`engine/oracle.py`); passes adapter-canary and synthetic tests locally.
+  **Not yet run on the T4** against Qwen — next: `python -m tests.test_oracle` and
+  `python -m engine.oracle` on Colab, then commit `results/oracle-public.json`.
 - **Not started:** baseline engine, optimized engine, ablation, practice driver, root README/requirements,
   results, report.
 
@@ -164,10 +169,19 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 
 - Handoff lives in `AGENTS.md`; `CLAUDE.md` imports it. Do not fork context into other files.
 - Organizer `README.md` will be replaced by our own README before submission (keep kit docs as `*.md` specs).
+- Oracle tie-break is explicit (first index equal to the max, compared in the logits' own dtype — FP16
+  ties happen), not reliant on `torch.argmax` semantics. Oracle never forwards after the last token.
+- Oracle default computes logits for every chunk position (plain `model(input_ids, past_key_values)`);
+  `--last-logits-only` uses `logits_to_keep=1`. Unknown which the judge uses; lm_head GEMM shape may
+  change FP16 rounding. Compare both on T4 and against the official Qwen canary when it is supplied.
+- Oracle leaves torch matmul/SDPA backend flags at defaults (assumed to match the judge).
 
 ## 12. Next steps (proposed)
 
-1. `engine/` package: shared request/state model + **baseline engine** exactly per §5 (HF model, DynamicCache per request).
+0. Run the oracle on T4 (both logits modes), commit `results/oracle-public.json`, record any token
+   differences between the two modes.
+1. `engine/` package: shared request/state model + **baseline engine** exactly per §5 (HF model, DynamicCache per request);
+   check its tokens equal the oracle's.
 2. `bench/run_practice.py`: practice driver per §6, writes `results/practice.json`; plus a correctness
    checker comparing every variant's tokens to baseline and an `adapter-canary` unit test.
 3. Measure baseline on T4; profile per-forward overhead vs. GPU time.
