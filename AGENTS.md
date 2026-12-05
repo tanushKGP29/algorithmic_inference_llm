@@ -159,9 +159,11 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 
 - 2026-12-05: Kit committed and pushed. `public-inputs.json` generated locally and committed.
   Colab T4 environment set up and verified via notebook cells 1–3.
-- 2026-12-05: Oracle written (`engine/oracle.py`); passes adapter-canary and synthetic tests locally.
-  **Not yet run on the T4** against Qwen — next: `python -m tests.test_oracle` and
-  `python -m engine.oracle` on Colab, then commit `results/oracle-public.json`.
+- 2026-12-05: Oracle written (`engine/oracle.py`). On Colab T4: all tests pass (incl. torch fp16/fp32
+  tie-break on CUDA); oracle ran on all 24 public requests in both logits modes → **identical tokens**.
+  `results/oracle-public.json` (full-logits mode) committed as the reference tokens; decoded text checked coherent.
+- Observed (oracle, unbatched HF, T4): ~35 ms per forward for BOTH a 1-token decode and a 128-token
+  prefill chunk → per-forward Python/launch overhead dominates (weights-read floor ≈ 10 ms).
 - **Not started:** baseline engine, optimized engine, ablation, practice driver, root README/requirements,
   results, report.
 
@@ -175,11 +177,15 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   `--last-logits-only` uses `logits_to_keep=1`. Unknown which the judge uses; lm_head GEMM shape may
   change FP16 rounding. Compare both on T4 and against the official Qwen canary when it is supplied.
 - Oracle leaves torch matmul/SDPA backend flags at defaults (assumed to match the judge).
+- 2026-12-05: full-logits vs `logits_to_keep=1` agreed on all 24 public requests on T4. Engine may use
+  `logits_to_keep=1` (saves ~30 GFLOP + ~39 MB per prefill chunk), but keep re-checking on wider tests
+  (24 requests can't rule out rare near-ties); oracle default stays full logits.
+- Per-forward overhead (~25 ms of ~35 ms) is the main cost → static KV cache + CUDA graphs is the
+  leading optimization candidate (same math as oracle; verify exactness on T4).
 
 ## 12. Next steps (proposed)
 
-0. Run the oracle on T4 (both logits modes), commit `results/oracle-public.json`, record any token
-   differences between the two modes.
+0. ~~Run the oracle on T4 (both modes), commit reference tokens~~ done.
 1. `engine/` package: shared request/state model + **baseline engine** exactly per §5 (HF model, DynamicCache per request);
    check its tokens equal the oracle's.
 2. `bench/run_practice.py`: practice driver per §6, writes `results/practice.json`; plus a correctness
