@@ -1,0 +1,187 @@
+# AGENTS.md — handoff for coding agents
+
+Single source of context for any agent (Claude Code, Codex, Cursor, Copilot, …) working in this repo.
+**Keep it current:** when you change project state, finish a task, or make a design decision, update
+the "Current state", "Decisions log" and "Next steps" sections in the same commit.
+
+Repo: https://github.com/tanushKGP29/algorithmic_inference_llm (branch `main`)
+Event: IICPC Winter Hackathon'26 — challenge "Drafts on Two Clocks".
+Authoritative specs (read before changing behavior): [problem-statement.md](problem-statement.md),
+[evaluation.md](evaluation.md). If this file and those disagree, those win.
+
+---
+
+## 1. The task in one paragraph
+
+Build an LLM inference engine for **one NVIDIA T4 (Colab)** serving **Qwen/Qwen2.5-1.5B, FP16**
+(revision `8faed761d45a263340a0528343f099c05c9a4323`). Requests arrive over time; the engine streams
+committed token IDs. Two latency clocks are scored: **TTFT** (arrival → first token) on the *Burst*
+family and **worst inter-token gap of 4 steady streams** on the *Streaming Pressure* family.
+Output must be **bit-exact greedy** w.r.t. an oracle. Optional draft model: Qwen/Qwen2.5-0.5B
+(revision `060db6499f32faf8b98477b0a26969ef7d8b9987`).
+
+## 2. Judge adapter contract (submission.py)
+
+```python
+make_engine(context, variant)  # variant in {"optimized", "ablation"}; return a FRESH engine each call
+engine.step(arrivals: list[Request], emit: Callable[[str, int], None]) -> None
+```
+- `Request` = `{request_id: str, arrival_ms: float, prompt_ids: list[int] (1..768), output_tokens: int (1..64)}`.
+- `context.target` (loaded `Qwen2ForCausalLM`, FP16, eval, CUDA — do not modify weights),
+  `context.device == "cuda"`, `context.eos_id` (int), `context.max_active == 8`. Attribute access only.
+- Driver calls `step` repeatedly; each request is delivered **once**; `arrivals` may be empty — the engine
+  must keep making progress from its own state.
+- `emit(request_id, int(token_id))` synchronously, **as soon as the token is host-ready**. Python `int`.
+- Each request emits **exactly** `output_tokens` tokens. **EOS is an ordinary token** — never stop early.
+- **At most 8 commits per request per `step` call.**
+- At most 8 active requests; queue the excess.
+- Fresh state per `make_engine` call: queue, KV cache, prefix cache all empty. Weights/compiled code may persist.
+
+### Forbidden
+Buffering ready tokens to game timing; identifying workloads/cohorts by request ID or arrival pattern;
+reading future arrivals; reusing prompt-derived state across separate timed trials; emitting unverified
+draft tokens. Allowed: scheduling by actual prompt length, observed queue and cache state; prefix reuse
+within the current replay.
+
+## 3. Correctness oracle (the thing that is easy to break)
+
+Oracle = each request **alone**, prefill in **128-token chunks**, then decode one token per forward,
+greedy argmax, **tie → lowest token ID** (`torch.argmax` returns the first max, which satisfies this).
+First output token comes from the logits of the final prefill chunk; each committed token is fed to the
+next decode forward. Reference uses PyTorch SDPA attention.
+
+**Risk:** FP16 numerics depend on kernel/shape. Batching several requests into one forward, changing
+prefill chunk size, or verifying k draft tokens at once can change rounding and flip a near-tie argmax.
+One wrong token zeroes that trace's correctness *and* its latency points. Every mechanism must be
+validated token-by-token against the baseline on many prompts (short, non-aligned, 768-long, repeated
+prefixes, mixed output budgets) **on the T4**, not just locally.
+
+Synthetic check: [adapter-canary.json](adapter-canary.json) — logits rows → expected `[5, 2, 0, 7]`
+(tie at row 2 → 2; EOS id 0 is emitted and generation continues).
+
+## 4. Scoring (100 pts) — what to optimize
+
+| Item | Pts | Rule |
+|---|---|---|
+| Exact output | 30 | per trace: fraction of exact requests, worst of 3 optimized runs; mean of 8 traces |
+| Burst p95 TTFT | 20 | per trace `20*min(1, B/(2T))`; mean of 4 hidden traces |
+| Pressure p95 worst gap | 20 | same formula over the 4 steady streams' max gaps |
+| Report + experiment | 20 | rerunnable cmd, baseline/optimized/ablation on both public traces, mechanism↔counter, limits |
+| Live check | 10 | fresh mini-trace exact + code walkthrough |
+
+- B = judge baseline median, T = our optimized median (3 runs each). **2× faster than baseline = full
+  points; parity = half.**
+- Nearest-rank p95 = value at 1-based index `ceil(0.95*n)` (n=12 → max; n=4 → max).
+- Latency only counts if: all requests exact in all 3 runs AND median makespan ≤ 125% of baseline;
+  Pressure additionally needs median p95 TTFT (all requests) ≤ 125% of baseline.
+- 90 s hard limit per replay. Crash/timeout/callback violation → 0 for that trace.
+
+Hidden envelope: Burst 1–24 requests; Pressure 5–24 (4 steady at t=0, outputs 12–64); prompts 1–768;
+outputs 1–64; integer release offsets 0–5000 ms; repeated/shared/near-matching prefixes possible.
+
+## 5. Baseline (must be implemented exactly — it is also the report's "baseline" variant)
+
+FIFO admission up to 8 active. Each step: (1) decode one token for every already-decoding request, in
+admission order, one request per forward; (2) then one 128-token prefill chunk for the oldest request
+still in prefill, one request per forward. Commit the first token from the final prefill chunk's logits.
+
+## 6. Practice driver / experiment protocol (we must write this)
+
+- Warmup per variant per workload: two requests at t=0 — 32× token 17 and 160× token 21, 3 output tokens each.
+- Then fresh engine, `torch.cuda.reset_peak_memory_stats()`, start host monotonic clock.
+- Before each `step`, pass all due arrivals in scheduled-time order (ties: fixture order). Timestamp each
+  commit inside the `emit` callback. If no admitted/queued work remains, sleep until the next release.
+  Stop after the step that completes every request's budget.
+- Pressure: release the 4 `steady` requests at 0; hold the rest; **trigger** = first instant any steady
+  stream commits its 4th token; release held requests at trigger + their `arrival_ms`. Driver strips `steady`
+  before calling `step`.
+- 3 trials × {baseline, optimized, ablation} × {burst, pressure}. Read `torch.cuda.max_memory_allocated()/2**20`.
+
+### results/practice.json schema
+```json
+{
+  "environment": {"gpu": "...", "torch": "...", "transformers": "...", "target_revision": "8faed761..."},
+  "workloads": {
+    "burst":    {"baseline": {"trials": [TRIAL, TRIAL, TRIAL]}, "optimized": {...}, "ablation": {...}},
+    "pressure": {"baseline": {...}, "optimized": {...}, "ablation": {...}}
+  }
+}
+TRIAL = {"peak_allocated_mib": float,
+         "token_ids": {req_id: [int, ...]},
+         "scheduled_arrival_ms": {req_id: float},
+         "commit_ms": {req_id: [float, ...]}}   # ms since replay start
+```
+
+## 7. Required deliverables (judged commit layout)
+
+```
+README.md            install, ONE command reproducing results/practice.json, design entry points
+submission.py        adapter exporting make_engine
+requirements.txt     extra deps (may be empty) — at repo ROOT
+report.pdf           3–5 pages, hand-typed by the team (agents: do NOT write the report prose)
+results/practice.json
+```
+Report needs: exact-request fraction, makespan, Burst p95 TTFT, Pressure p95 TTFT + p95 worst gap,
+peak MiB per variant; one win/regression explained via counter or trace; one failure mode; contributions
+incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit URL + commit SHA.
+
+## 8. Environment & workflow
+
+- **Official numbers only from a Colab T4**: torch `2.12.0+cu126`, torchvision `0.27.0+cu126`,
+  transformers `5.15.1`, CUDA 12.6, compute capability 7.5 (no FlashAttention-2; SDPA uses
+  mem-efficient/math backends). T4: 16 GB, ~320 GB/s, FP16 tensor cores.
+- Setup on Colab: `python benchmark/setup_t4.py` (removes torchaudio, installs pins, asserts T4).
+- The owner runs `colab.ipynb` **from VS Code attached to a remote Colab kernel**. Files written by the
+  notebook (e.g. `/content/...`) live on the Colab VM, not the local disk. On Colab the repo is cloned to
+  `/content/drafts-on-two-clocks`; after pushing, run `git -C /content/drafts-on-two-clocks pull`.
+- Local machine: Windows 11, Python 3.14, RTX 4060 Laptop (not T4 → timings not reportable).
+  `.venv/` (gitignored) has transformers 5.15.1 + tokenizers, **no torch**. Use it for tokenizer/CPU-only work:
+  `.venv/Scripts/python benchmark/prepare_inputs.py --out public-inputs.json`.
+- Line endings: `.gitattributes` forces LF. Python's `write_text` on Windows writes CRLF — normalize
+  generated files to LF so they match Colab output byte-for-byte.
+
+## 9. Repo map
+
+| Path | What |
+|---|---|
+| `submission.py` | Judge adapter — currently a **stub** (`NotImplementedError`) |
+| `public-workloads.json` | Practice traces (text records, lengths, offsets, `steady` flags) |
+| `public-inputs.json` | Tokenized practice traces (generated; convenience copy). LF sha256 `ea026d4b…54f25` |
+| `benchmark/prepare_inputs.py` | Tokenizes workloads with the pinned tokenizer (no special tokens; repeat+truncate) |
+| `benchmark/setup_t4.py`, `requirements*.txt` | Colab environment pins + verification |
+| `colab.ipynb` | Organizer notebook (cell 1 was changed locally to `git clone` this repo; not committed) |
+| `adapter-canary.json` | Synthetic correctness fixture |
+| `problem-statement.*`, `evaluation.*` | Organizer specs (md = pdf) |
+
+## 10. Current state (update me)
+
+- 2026-12-05: Kit committed and pushed. `public-inputs.json` generated locally and committed.
+  Colab T4 environment set up and verified via notebook cells 1–3.
+- **Not started:** baseline engine, optimized engine, ablation, practice driver, root README/requirements,
+  results, report.
+
+## 11. Decisions log (append; newest last)
+
+- Handoff lives in `AGENTS.md`; `CLAUDE.md` imports it. Do not fork context into other files.
+- Organizer `README.md` will be replaced by our own README before submission (keep kit docs as `*.md` specs).
+
+## 12. Next steps (proposed)
+
+1. `engine/` package: shared request/state model + **baseline engine** exactly per §5 (HF model, DynamicCache per request).
+2. `bench/run_practice.py`: practice driver per §6, writes `results/practice.json`; plus a correctness
+   checker comparing every variant's tokens to baseline and an `adapter-canary` unit test.
+3. Measure baseline on T4; profile per-forward overhead vs. GPU time.
+4. Optimized mechanism candidates (keep each behind a flag for the ablation):
+   - Decode-first, budget-limited prefill scheduling (protects Pressure gaps) + shortest-prefill-first
+     admission (Burst TTFT) — numerically identical to oracle if forwards stay single-request, 128-chunk.
+   - Static KV cache + CUDA graphs for single-request decode (cuts Python/launch overhead; same math).
+   - Batched decode / speculative decoding / prefix reuse — **only after** proving bit-exactness on T4.
+5. Root `README.md` with the one reproduce command; root `requirements.txt`.
+
+## 13. Conventions for agents
+
+- Never commit `.venv/`, model weights, HF caches, or secrets. Don't commit `colab.ipynb` output noise.
+- Commit/push only when the user asks. Small, descriptive commits.
+- Every engine change: run the exactness check vs. baseline before discussing timings.
+- Do not infer workload identity from request IDs or timing patterns (rule violation).
+- Don't write the report narrative for the team — it must be their own words; agents may produce tables/plots/data.
