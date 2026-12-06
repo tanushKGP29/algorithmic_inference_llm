@@ -147,6 +147,10 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `submission.py` | Judge adapter — currently a **stub** (`NotImplementedError`) |
 | `engine/oracle.py` | Ground-truth oracle: `greedy_token`, model-agnostic `oracle_generate(stepper, …)`, `HFStepper` (single-request DynamicCache), CLI `python -m engine.oracle` → `results/oracle-public.json` |
 | `tests/test_oracle.py` | Canary + tie-break + chunking + envelope tests; `python -m tests.test_oracle` (runs without torch) |
+| `engine/baseline.py` | Reference engine per §5: `BaselineEngine(stepper_factory, max_active)`, one `HFStepper` (own KV cache) per request, `stats` counters |
+| `engine/variants.py` | Registry `build_engine(context, variant)`; currently `baseline` only — add `optimized`/`ablation` here |
+| `engine/check.py` | Untimed contract + exactness checker (`run_untimed`, `compare`); T4 CLI `python -m engine.check --variant X` vs `results/oracle-public.json` |
+| `tests/test_baseline.py` | Fake-model tests: matches oracle under queueing/irregular releases, exact step schedule, checker catches violations |
 | `public-workloads.json` | Practice traces (text records, lengths, offsets, `steady` flags) |
 | `public-inputs.json` | Tokenized practice traces (generated; convenience copy). LF sha256 `ea026d4b…54f25` |
 | `benchmark/prepare_inputs.py` | Tokenizes workloads with the pinned tokenizer (no special tokens; repeat+truncate) |
@@ -164,7 +168,9 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   `results/oracle-public.json` (full-logits mode) committed as the reference tokens; decoded text checked coherent.
 - Observed (oracle, unbatched HF, T4): ~35 ms per forward for BOTH a 1-token decode and a 128-token
   prefill chunk → per-forward Python/launch overhead dominates (weights-read floor ≈ 10 ms).
-- **Not started:** baseline engine, optimized engine, ablation, practice driver, root README/requirements,
+- 2026-12-06: Baseline engine + contract checker written; local fake-model tests pass.
+  **Not yet run on T4** — next: `python -m tests.test_baseline && python -m engine.check --variant baseline`.
+- **Not started:** optimized engine, ablation, practice driver, `submission.py` wiring, root README/requirements,
   results, report.
 
 ## 11. Decisions log (append; newest last)
@@ -180,14 +186,16 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-05: full-logits vs `logits_to_keep=1` agreed on all 24 public requests on T4. Engine may use
   `logits_to_keep=1` (saves ~30 GFLOP + ~39 MB per prefill chunk), but keep re-checking on wider tests
   (24 requests can't rule out rare near-ties); oracle default stays full logits.
+- Baseline admits only at the start of a step (slots freed mid-step refill next step); requests that get
+  their first token in a step's prefill start decoding next step. Spec is silent on admission timing.
+  Baseline uses full logits per chunk (identical to the oracle).
 - Per-forward overhead (~25 ms of ~35 ms) is the main cost → static KV cache + CUDA graphs is the
   leading optimization candidate (same math as oracle; verify exactness on T4).
 
 ## 12. Next steps (proposed)
 
 0. ~~Run the oracle on T4 (both modes), commit reference tokens~~ done.
-1. `engine/` package: shared request/state model + **baseline engine** exactly per §5 (HF model, DynamicCache per request);
-   check its tokens equal the oracle's.
+1. ~~Baseline engine per §5~~ written; confirm on T4 with `python -m engine.check --variant baseline`.
 2. `bench/run_practice.py`: practice driver per §6, writes `results/practice.json`; plus a correctness
    checker comparing every variant's tokens to baseline and an `adapter-canary` unit test.
 3. Measure baseline on T4; profile per-forward overhead vs. GPU time.
