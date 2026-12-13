@@ -151,6 +151,10 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `engine/variants.py` | Registry `build_engine(context, variant)`; currently `baseline` only — add `optimized`/`ablation` here |
 | `engine/check.py` | Untimed contract + exactness checker (`run_untimed`, `compare`); T4 CLI `python -m engine.check --variant X` vs `results/oracle-public.json` |
 | `tests/test_baseline.py` | Fake-model tests: matches oracle under queueing/irregular releases, exact step schedule, checker catches violations |
+| `bench/driver.py` | Timed replay per §6 (`replay(engine, requests, clock=, sleep=)`): due-release ordering, idle sleep, Pressure trigger, emit contract, 90 s limit. No torch; clock injectable |
+| `bench/metrics.py` | evaluation.md metrics (nearest-rank p95 TTFT, makespan, steady worst-gap p95, exact fraction); `python -m bench.metrics results/practice.json` prints the table |
+| `bench/run_practice.py` | T4 experiment: warmup + 3 fresh timed trials per variant/workload → `results/practice.json` (rewritten after each variant). `baseline` = engine/baseline.py; `optimized`/`ablation` = `submission.make_engine` |
+| `tests/test_driver.py` | Simulated-clock tests: release order, idle wait, trigger timing, timeout, contract, metric formulas |
 | `public-workloads.json` | Practice traces (text records, lengths, offsets, `steady` flags) |
 | `public-inputs.json` | Tokenized practice traces (generated; convenience copy). LF sha256 `ea026d4b…54f25` |
 | `benchmark/prepare_inputs.py` | Tokenizes workloads with the pinned tokenizer (no special tokens; repeat+truncate) |
@@ -168,10 +172,14 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   `results/oracle-public.json` (full-logits mode) committed as the reference tokens; decoded text checked coherent.
 - Observed (oracle, unbatched HF, T4): ~35 ms per forward for BOTH a 1-token decode and a 128-token
   prefill chunk → per-forward Python/launch overhead dominates (weights-read floor ≈ 10 ms).
-- 2026-12-06: Baseline engine + contract checker written; local fake-model tests pass.
-  **Not yet run on T4** — next: `python -m tests.test_baseline && python -m engine.check --variant baseline`.
-- **Not started:** optimized engine, ablation, practice driver, `submission.py` wiring, root README/requirements,
-  results, report.
+- 2026-12-06: Baseline engine + contract checker written. On T4: tests pass and `engine.check --variant
+  baseline` is **12/12 exact on both public traces, both release patterns**. Counters (untimed):
+  burst 60 steps / 30 prefill fwd (3840 tok) / 276 decode fwd / 288 commits;
+  pressure 67 steps / 52 prefill fwd (6656 tok) / 308 decode fwd / 320 commits.
+- 2026-12-13: Practice driver + metrics + experiment runner written (`bench/`); simulated-clock tests pass
+  and a simulated end-to-end run on public inputs gives the same step counts as the T4 (60 / 67).
+  **Not yet run on T4** — next: `python -m bench.run_practice --variants baseline`.
+- **Not started:** optimized engine, ablation, `submission.py` wiring, root README/requirements, report.
 
 ## 11. Decisions log (append; newest last)
 
@@ -189,6 +197,13 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - Baseline admits only at the start of a step (slots freed mid-step refill next step); requests that get
   their first token in a step's prefill start decoding next step. Spec is silent on admission timing.
   Baseline uses full logits per chunk (identical to the oracle).
+- Practice JSON: each variant object holds the required `trials` plus an extra `diagnostics` list
+  (trigger_ms, steps, idle_waits, wall_ms, delivered_order, engine_stats) for the report's
+  mechanism↔counter evidence. Trials themselves contain only the four schema fields.
+- Driver decides "no work left" from its own view (delivered requests with tokens outstanding), not engine
+  internals, so it works for any adapter. Engine is constructed before the clock starts.
+- Exact fraction in the summary is measured against `results/oracle-public.json` (falls back to the
+  first baseline trial); the minimum over trials is reported, as the judge does.
 - Per-forward overhead (~25 ms of ~35 ms) is the main cost → static KV cache + CUDA graphs is the
   leading optimization candidate (same math as oracle; verify exactness on T4).
 
@@ -196,8 +211,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 
 0. ~~Run the oracle on T4 (both modes), commit reference tokens~~ done.
 1. ~~Baseline engine per §5~~ written; confirm on T4 with `python -m engine.check --variant baseline`.
-2. `bench/run_practice.py`: practice driver per §6, writes `results/practice.json`; plus a correctness
-   checker comparing every variant's tokens to baseline and an `adapter-canary` unit test.
+2. ~~Practice driver per §6~~ written; run on T4: `python -m bench.run_practice --variants baseline`.
 3. Measure baseline on T4; profile per-forward overhead vs. GPU time.
 4. Optimized mechanism candidates (keep each behind a flag for the ablation):
    - Decode-first, budget-limited prefill scheduling (protects Pressure gaps) + shortest-prefill-first
