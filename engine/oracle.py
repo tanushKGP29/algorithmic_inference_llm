@@ -22,13 +22,15 @@ import json
 import math
 import time
 from pathlib import Path
-from typing import Any, Protocol, Sequence
+from typing import Any, Callable, Protocol, Sequence
 
 CHUNK = 128
 MAX_PROMPT = 768
 MAX_OUTPUT = 64
 TARGET = "Qwen/Qwen2.5-1.5B"
 TARGET_REVISION = "8faed761d45a263340a0528343f099c05c9a4323"
+DRAFT = "Qwen/Qwen2.5-0.5B"  # same tokenizer; used for CPU tests of the real-model code path
+DRAFT_REVISION = "060db6499f32faf8b98477b0a26969ef7d8b9987"
 
 
 def greedy_token(logits: Any) -> int:
@@ -113,11 +115,56 @@ class HFStepper:
 
 def load_target(device: str = "cuda"):
     import torch
+
+    return load_model(TARGET, TARGET_REVISION, device, torch.float16)
+
+
+def load_model(name: str, revision: str, device: str, dtype: Any):
     from transformers import Qwen2ForCausalLM
 
-    model = Qwen2ForCausalLM.from_pretrained(TARGET, revision=TARGET_REVISION, dtype=torch.float16,
-                                             attn_implementation="sdpa")
+    model = Qwen2ForCausalLM.from_pretrained(name, revision=revision, dtype=dtype, attn_implementation="sdpa")
     return model.to(device).eval()
+
+
+def run_oracle(model: Any, workloads: dict, device: str = "cuda", full_logits: bool = True,
+               log: Callable[[str], None] = print) -> dict[str, dict[str, list[int]]]:
+    """Reference tokens for every request of every workload, each run alone."""
+    stepper = HFStepper(model, device, full_logits=full_logits)
+    tokens: dict[str, dict[str, list[int]]] = {}
+    for family, requests in workloads.items():
+        tokens[family] = {}
+        for req in requests:
+            t0 = time.perf_counter()
+            tokens[family][req["request_id"]] = oracle_generate(stepper, req["prompt_ids"], req["output_tokens"])
+            log(f"{family}/{req['request_id']}: {len(req['prompt_ids'])} prompt -> "
+                f"{req['output_tokens']} tokens in {time.perf_counter() - t0:.2f}s")
+    return tokens
+
+
+def oracle_document(tokens: dict, device: str, full_logits: bool, inputs: str) -> dict:
+    import torch
+    import transformers
+
+    return {
+        "environment": {
+            "gpu": torch.cuda.get_device_name(0) if device == "cuda" else device,
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "target_revision": TARGET_REVISION,
+            "chunk": CHUNK,
+            "full_logits": full_logits,
+        },
+        "inputs": inputs,
+        "token_ids": tokens,
+    }
+
+
+def write_json(path: Path, data: Any) -> None:
+    """LF line endings on every OS, so files match byte-for-byte between Colab and Windows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f, indent=1)
+        f.write("\n")
 
 
 def main() -> None:
@@ -129,36 +176,10 @@ def main() -> None:
                         help="pass logits_to_keep=1 instead of computing logits for every position")
     args = parser.parse_args()
 
-    import torch
-    import transformers
-
     model = load_target(args.device)
-    stepper = HFStepper(model, args.device, full_logits=not args.last_logits_only)
-    workloads = json.loads(args.inputs.read_text(encoding="utf-8"))
-    tokens: dict[str, dict[str, list[int]]] = {}
-    for family, requests in workloads.items():
-        tokens[family] = {}
-        for req in requests:
-            t0 = time.perf_counter()
-            tokens[family][req["request_id"]] = oracle_generate(stepper, req["prompt_ids"], req["output_tokens"])
-            print(f"{family}/{req['request_id']}: {len(req['prompt_ids'])} prompt -> "
-                  f"{req['output_tokens']} tokens in {time.perf_counter() - t0:.2f}s", flush=True)
-    result = {
-        "environment": {
-            "gpu": torch.cuda.get_device_name(0) if args.device == "cuda" else args.device,
-            "torch": torch.__version__,
-            "transformers": transformers.__version__,
-            "target_revision": TARGET_REVISION,
-            "chunk": CHUNK,
-            "full_logits": stepper.full_logits,
-        },
-        "inputs": str(args.inputs),
-        "token_ids": tokens,
-    }
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(result, f, indent=1)
-        f.write("\n")
+    full = not args.last_logits_only
+    tokens = run_oracle(model, json.loads(args.inputs.read_text(encoding="utf-8")), args.device, full)
+    write_json(args.out, oracle_document(tokens, args.device, full, str(args.inputs)))
     print(f"wrote {args.out}")
 
 
