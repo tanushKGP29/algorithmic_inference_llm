@@ -13,7 +13,7 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 MAX_COMMITS_PER_STEP = 8
 
@@ -71,11 +71,32 @@ def compare(got: dict[str, list[int]], want: dict[str, list[int]]) -> list[str]:
     return problems
 
 
-def main() -> None:
-    from types import SimpleNamespace
+def check_engine(make_engine: Callable[[], Any], workloads: dict, reference: dict, label: str,
+                 log: Callable[[str], None] = print) -> bool:
+    """Exactness + contract for every workload under two release patterns: everything at once
+    (exercises the >8 queue) and one request per step. True when all requests are exact."""
+    ok = True
+    for family, requests in workloads.items():
+        for pattern, releases in (("all-at-once", [requests]), ("one-per-step", [[r] for r in requests])):
+            engine = make_engine()
+            try:
+                got = run_untimed(engine, releases)
+            except ContractError as exc:
+                log(f"{label} {family} {pattern}: CONTRACT VIOLATION {exc}")
+                ok = False
+                continue
+            problems = compare(got, reference[family])
+            stats = dict(getattr(engine, "stats", {}) or {})
+            log(f"{label} {family} {pattern}: {len(requests) - len(problems)}/{len(requests)} exact  {stats}")
+            for p in problems:
+                log(f"    {p}")
+            ok &= not problems
+    return ok
 
+
+def main() -> None:
     from engine.oracle import load_target
-    from engine.variants import VARIANTS, build_engine
+    from engine.variants import VARIANTS, engine_factory, make_context
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--variant", default="baseline", choices=VARIANTS)
@@ -83,24 +104,11 @@ def main() -> None:
     parser.add_argument("--reference", type=Path, default=Path("results/oracle-public.json"))
     args = parser.parse_args()
 
-    model = load_target("cuda")
-    ctx = SimpleNamespace(target=model, device="cuda", eos_id=model.config.eos_token_id, max_active=8)
+    ctx = make_context(load_target("cuda"), "cuda")
     workloads = json.loads(args.inputs.read_text(encoding="utf-8"))
     reference = json.loads(args.reference.read_text(encoding="utf-8"))["token_ids"]
-    failed = False
-    for family, requests in workloads.items():
-        # two release patterns: everything at once (exercises the >8 queue) and one per step
-        for pattern, releases in (("all-at-once", [requests]), ("one-per-step", [[r] for r in requests])):
-            engine = build_engine(ctx, args.variant)
-            got = run_untimed(engine, releases)
-            problems = compare(got, reference[family])
-            stats = dict(getattr(engine, "stats", {}))
-            print(f"{args.variant} {family} {pattern}: "
-                  f"{len(requests) - len(problems)}/{len(requests)} exact  {stats}")
-            for p in problems:
-                print("   ", p)
-            failed |= bool(problems)
-    raise SystemExit(1 if failed else 0)
+    ok = check_engine(engine_factory(ctx, args.variant), workloads, reference, args.variant)
+    raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":

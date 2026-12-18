@@ -1,25 +1,27 @@
 """Run the public practice experiment on a Colab T4 and write results/practice.json.
 
     python -m bench.run_practice                       # baseline, optimized, ablation x burst, pressure x 3
-    python -m bench.run_practice --variants baseline   # while optimized/ablation are not implemented
+    python -m bench.run_practice --variants baseline --resume
 
 Per workload and variant: warm up (32x token 17 and 160x token 21, 3 tokens each, at t=0), then three
 timed replays, each with a fresh engine, `torch.cuda.reset_peak_memory_stats()` before the replay and
 `max_memory_allocated() / 2**20` after it. `baseline` is our reference engine (engine/baseline.py);
 `optimized` and `ablation` come from submission.make_engine, i.e. exactly the submitted adapter.
-The JSON is rewritten after every variant, so a Colab disconnect keeps finished work.
+The JSON is rewritten after every variant; `--resume` keeps variants that already have
+all trials, but only if the environment and the engine/driver code are unchanged since they ran.
 """
 from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Callable
 
 from bench.driver import replay
 from bench.metrics import format_table, summarize
+from engine.oracle import TARGET_REVISION, write_json
 
 WARMUP = [
     dict(request_id="warmup-0", arrival_ms=0, prompt_ids=[17] * 32, output_tokens=3),
@@ -29,20 +31,12 @@ VARIANTS = ("baseline", "optimized", "ablation")
 WORKLOADS = ("burst", "pressure")
 
 
-def engine_factory(ctx: Any, variant: str) -> Callable[[], Any]:
-    if variant == "baseline":
-        from engine.variants import build_engine
-        return lambda: build_engine(ctx, "baseline")
-    import submission
-    return lambda: submission.make_engine(ctx, variant)
-
-
 def run_variant(make_engine: Callable[[], Any], requests: list[dict], trials: int) -> dict:
     import torch
 
     replay(make_engine(), WARMUP)  # untimed warmup, result discarded
     torch.cuda.synchronize()
-    out = {"trials": [], "diagnostics": []}
+    out: dict = {"trials": [], "diagnostics": []}
     for _ in range(trials):
         gc.collect()
         engine = make_engine()
@@ -65,11 +59,51 @@ def run_variant(make_engine: Callable[[], Any], requests: list[dict], trials: in
     return out
 
 
-def write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(data, f, indent=1)
-        f.write("\n")
+def code_fingerprint() -> str:
+    """Hash of the code that determines results, so --resume never mixes trials of different engines."""
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for path in sorted([*root.glob("engine/*.py"), root / "submission.py", root / "bench" / "driver.py",
+                        root / "bench" / "run_practice.py"]):
+        digest.update(path.name.encode() + path.read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()[:16]
+
+
+def environment() -> dict:
+    import torch
+    import transformers
+
+    return {"gpu": torch.cuda.get_device_name(0), "torch": torch.__version__,
+            "transformers": transformers.__version__, "target_revision": TARGET_REVISION}
+
+
+def run_experiment(ctx: Any, inputs: dict, out: Path, variants=VARIANTS, workloads=WORKLOADS, trials: int = 3,
+                   resume: bool = False, log: Callable[[str], None] = print) -> dict:
+    from engine.variants import engine_factory
+
+    practice = {"environment": environment(), "code_fingerprint": code_fingerprint(), "workloads": {}}
+    if resume and out.is_file():
+        previous = json.loads(out.read_text(encoding="utf-8"))
+        if all(previous.get(k) == practice[k] for k in ("environment", "code_fingerprint")):
+            practice["workloads"] = previous.get("workloads", {})
+        else:
+            log("   (existing results come from a different environment or older code; starting over)")
+    for workload in workloads:
+        done = practice["workloads"].setdefault(workload, {})
+        for variant in variants:
+            if len(done.get(variant, {}).get("trials", [])) >= trials:
+                log(f"== {workload} / {variant}: already complete, kept")
+                continue
+            log(f"== {workload} / {variant}")
+            try:
+                done[variant] = run_variant(engine_factory(ctx, variant), inputs[workload], trials)
+            except NotImplementedError as exc:
+                log(f"   skipped: {exc}")
+                continue
+            write_json(out, practice)
+            for d in done[variant]["diagnostics"]:
+                log(f"   wall {d['wall_ms']:.0f} ms, steps {d['steps']}, trigger {d['trigger_ms']}")
+    return practice
 
 
 def main() -> None:
@@ -79,42 +113,17 @@ def main() -> None:
     parser.add_argument("--variants", default=",".join(VARIANTS))
     parser.add_argument("--workloads", default=",".join(WORKLOADS))
     parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--resume", action="store_true", help="keep variants already complete in --out")
     parser.add_argument("--reference", type=Path, default=Path("results/oracle-public.json"))
     args = parser.parse_args()
 
-    import torch
-    import transformers
+    from engine.oracle import load_target
+    from engine.variants import make_context
 
-    from engine.oracle import TARGET_REVISION, load_target
-
-    model = load_target("cuda")
-    eos = model.config.eos_token_id
-    ctx = SimpleNamespace(target=model, device="cuda", eos_id=int(eos[0] if isinstance(eos, list) else eos),
-                          max_active=8)
+    ctx = make_context(load_target("cuda"), "cuda")
     inputs = json.loads(args.inputs.read_text(encoding="utf-8"))
-    practice = {
-        "environment": {
-            "gpu": torch.cuda.get_device_name(0),
-            "torch": torch.__version__,
-            "transformers": transformers.__version__,
-            "target_revision": TARGET_REVISION,
-        },
-        "workloads": {},
-    }
-    for workload in args.workloads.split(","):
-        practice["workloads"][workload] = {}
-        for variant in args.variants.split(","):
-            print(f"== {workload} / {variant}", flush=True)
-            try:
-                practice["workloads"][workload][variant] = run_variant(
-                    engine_factory(ctx, variant), inputs[workload], args.trials)
-            except NotImplementedError as exc:
-                print(f"   skipped: {exc}", flush=True)
-                continue
-            write_json(args.out, practice)
-            for d in practice["workloads"][workload][variant]["diagnostics"]:
-                print(f"   wall {d['wall_ms']:.0f} ms, steps {d['steps']}, trigger {d['trigger_ms']}", flush=True)
-
+    practice = run_experiment(ctx, inputs, args.out, args.variants.split(","), args.workloads.split(","),
+                              args.trials, args.resume)
     reference = (json.loads(args.reference.read_text(encoding="utf-8"))["token_ids"]
                  if args.reference.is_file() else None)
     print(format_table(summarize(practice, inputs, reference)))

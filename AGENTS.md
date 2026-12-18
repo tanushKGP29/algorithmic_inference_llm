@@ -135,7 +135,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   notebook (e.g. `/content/...`) live on the Colab VM, not the local disk. On Colab the repo is cloned to
   `/content/drafts-on-two-clocks`; after pushing, run `git -C /content/drafts-on-two-clocks pull`.
 - Local machine: Windows 11, Python 3.14, RTX 4060 Laptop (not T4 → timings not reportable).
-  `.venv/` (gitignored) has transformers 5.15.1 + tokenizers, **no torch**. Use it for tokenizer/CPU-only work:
+  `.venv/` (gitignored) has transformers 5.15.1 + tokenizers + CPU-only torch 2.15. Use it for CPU-only work:
   `.venv/Scripts/python benchmark/prepare_inputs.py --out public-inputs.json`.
 - Line endings: `.gitattributes` forces LF. Python's `write_text` on Windows writes CRLF — normalize
   generated files to LF so they match Colab output byte-for-byte.
@@ -144,16 +144,21 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 
 | Path | What |
 |---|---|
-| `submission.py` | Judge adapter — currently a **stub** (`NotImplementedError`) |
+| `submission.py` | Judge adapter: `make_engine(ctx, "optimized"|"ablation")` → `engine.variants.build_engine`. Both variants are currently the reference engine (safe parity fallback) |
 | `engine/oracle.py` | Ground-truth oracle: `greedy_token`, model-agnostic `oracle_generate(stepper, …)`, `HFStepper` (single-request DynamicCache), CLI `python -m engine.oracle` → `results/oracle-public.json` |
 | `tests/test_oracle.py` | Canary + tie-break + chunking + envelope tests; `python -m tests.test_oracle` (runs without torch) |
 | `engine/baseline.py` | Reference engine per §5: `BaselineEngine(stepper_factory, max_active)`, one `HFStepper` (own KV cache) per request, `stats` counters |
-| `engine/variants.py` | Registry `build_engine(context, variant)`; currently `baseline` only — add `optimized`/`ablation` here |
+| `engine/variants.py` | Registry `build_engine(context, variant)` for baseline/optimized/ablation (swap builders in `_BUILDERS`); `make_context(model)`; `engine_factory(ctx, v)` (optimized/ablation go through `submission.make_engine`) |
 | `engine/check.py` | Untimed contract + exactness checker (`run_untimed`, `compare`); T4 CLI `python -m engine.check --variant X` vs `results/oracle-public.json` |
 | `tests/test_baseline.py` | Fake-model tests: matches oracle under queueing/irregular releases, exact step schedule, checker catches violations |
 | `bench/driver.py` | Timed replay per §6 (`replay(engine, requests, clock=, sleep=)`): due-release ordering, idle sleep, Pressure trigger, emit contract, 90 s limit. No torch; clock injectable |
 | `bench/metrics.py` | evaluation.md metrics (nearest-rank p95 TTFT, makespan, steady worst-gap p95, exact fraction); `python -m bench.metrics results/practice.json` prints the table |
 | `bench/run_practice.py` | T4 experiment: warmup + 3 fresh timed trials per variant/workload → `results/practice.json` (rewritten after each variant). `baseline` = engine/baseline.py; `optimized`/`ablation` = `submission.make_engine` |
+| `bench/run_all.py` | **One-shot T4 session**: `python -m bench.run_all` = tests → oracle (compares with committed reference, writes `results/oracle-rerun.json`) → untimed check of all 3 variants → practice (resumable). Logs to `results/run_all.log`, stage outcomes to `results/run_all-status.json` |
+| `engine/batching.py` | Batched decode primitive: `stack_caches` (left-pad + stack single-request caches), `BatchState.decode`, `greedy_tokens`. Not used by any engine yet |
+| `bench/probe.py` | T4 probe (`run_all --stages probe` → `results/probe.json`): launch/total/GPU-busy ms for decode batch 1–8 and prefill chunks; FP16 flips of batched decode / larger chunks vs the oracle path on 24 public + 24 stress prompts |
+| `tests/test_submission.py` | Adapter builds fresh engines for both variants, rejects others (no torch) |
+| `tests/test_real_model.py` | CPU real-model checks with Qwen2.5-0.5B FP32: cached chunked path == one no-cache full forward; baseline/submission/last-logits-only == oracle. `python -m tests.test_real_model` (~3 min) |
 | `tests/test_driver.py` | Simulated-clock tests: release order, idle wait, trigger timing, timeout, contract, metric formulas |
 | `public-workloads.json` | Practice traces (text records, lengths, offsets, `steady` flags) |
 | `public-inputs.json` | Tokenized practice traces (generated; convenience copy). LF sha256 `ea026d4b…54f25` |
@@ -179,7 +184,15 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-13: Practice driver + metrics + experiment runner written (`bench/`); simulated-clock tests pass
   and a simulated end-to-end run on public inputs gives the same step counts as the T4 (60 / 67).
   **Not yet run on T4** — next: `python -m bench.run_practice --variants baseline`.
-- **Not started:** optimized engine, ablation, `submission.py` wiring, root README/requirements, report.
+- 2026-12-13: `submission.py` wired (both variants = reference engine for now); one-shot runner
+  `bench/run_all.py`; stages refactored into callable functions (`run_oracle`, `check_engine`,
+  `run_experiment`). Local `.venv` now also has **CPU torch 2.15** (Colab is 2.12). CPU real-model test
+  with Qwen2.5-0.5B passes all 4 checks; an injected KV-cache bug is caught by the full-forward check.
+  T4 quota exhausted at that point — next T4 session: `python -m bench.run_all`.
+- 2026-12-16: T4 quota is back. Batched decode primitive + probe written; exact on CPU (FP32, 0.5B) with
+  mixed KV lengths. **FP16 exactness and speed on T4 not measured yet.** Run on T4:
+  `python -m bench.run_all --stages practice --variants baseline`, then `--stages probe`.
+- **Not started:** optimized engine, ablation, root README/requirements, report.
 
 ## 11. Decisions log (append; newest last)
 
@@ -204,6 +217,17 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   internals, so it works for any adapter. Engine is constructed before the clock starts.
 - Exact fraction in the summary is measured against `results/oracle-public.json` (falls back to the
   first baseline trial); the minimum over trials is reported, as the judge does.
+- Until the optimized engine is proven exact, `optimized`/`ablation` return the reference engine, so the
+  judged adapter always works and scores baseline parity (50/70 with exact outputs).
+- `run_all` never overwrites the committed `results/oracle-public.json`; reruns go to `oracle-rerun.json`.
+- `--resume` only keeps trials whose environment and `code_fingerprint` (engine/, submission.py, driver)
+  match, so results of an older engine are never mixed with a newer one.
+- Baseline timings from the 2026-12-16 session are provisional targets. The final practice.json must
+  come from one run of all three variants on the final code.
+- Batched decode is the leading candidate for the Pressure gap, but only ships if the probe shows no
+  flips (or a safe fallback exists) in FP16.
+- Open problem: `results/practice.json` is too large to paste from Colab; need a way to get files from
+  the Colab VM into the repo (GitHub token in Colab secrets + push, or VS Code download).
 - Per-forward overhead (~25 ms of ~35 ms) is the main cost → static KV cache + CUDA graphs is the
   leading optimization candidate (same math as oracle; verify exactness on T4).
 
@@ -212,7 +236,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 0. ~~Run the oracle on T4 (both modes), commit reference tokens~~ done.
 1. ~~Baseline engine per §5~~ written; confirm on T4 with `python -m engine.check --variant baseline`.
 2. ~~Practice driver per §6~~ written; run on T4: `python -m bench.run_practice --variants baseline`.
-3. Measure baseline on T4; profile per-forward overhead vs. GPU time.
+3. Next T4 session: baseline practice run + probe (commands in §10). Use the probe to choose the mechanism.
 4. Optimized mechanism candidates (keep each behind a flag for the ablation):
    - Decode-first, budget-limited prefill scheduling (protects Pressure gaps) + shortest-prefill-first
      admission (Burst TTFT) — numerically identical to oracle if forwards stay single-request, 128-chunk.
