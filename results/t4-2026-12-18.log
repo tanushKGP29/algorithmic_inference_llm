@@ -1,0 +1,54 @@
+# Colab T4 session at commit 3e8f911, copied from results/run_all.log. Baseline timings and plain-batching probe.
+##### run_all 2026-12-18T10:38:43+00:00 stages=['practice']
+model loaded in 33 s
+   == burst / baseline
+      wall 12069 ms, steps 60, trigger None
+      wall 11929 ms, steps 60, trigger None
+      wall 11999 ms, steps 60, trigger None
+   == pressure / baseline
+      wall 13998 ms, steps 67, trigger 280.39337599989267
+      wall 13748 ms, steps 67, trigger 264.50512000019444
+      wall 13965 ms, steps 67, trigger 262.4317219999739
+
+burst
+  variant     exact_fraction_min         makespan_ms         p95_ttft_ms    p95_worst_gap_ms  peak_allocated_mib              trials
+  baseline                 1.000           11998.564            8616.716                   -            3071.311                   3
+
+pressure
+  variant     exact_fraction_min         makespan_ms         p95_ttft_ms    p95_worst_gap_ms  peak_allocated_mib              trials
+  baseline                 1.000           13964.961           12536.348             429.637            3081.045                   3
+### practice: wrote results/practice.json (81 s)
+ALL STAGES OK
+
+##### run_all 2026-12-18T10:40:39+00:00 stages=['probe']
+model loaded in 13 s
+   decode single, kv 128        launch    41.8  total    44.5  max    46.4  gpu_busy 18.6 ms
+   decode single, kv 768        launch    41.4  total    43.6  max    48.0  gpu_busy 19.8 ms
+   decode batch 1, mixed kv     launch    40.7  total    42.8  max    44.1  gpu_busy 19.9 ms
+   decode batch 2, mixed kv     launch    40.0  total    41.8  max    48.3  gpu_busy 19.5 ms
+   decode batch 3, mixed kv     launch    39.9  total    41.7  max    49.7  gpu_busy 20.8 ms
+   decode batch 4, mixed kv     launch    41.3  total    43.1  max    57.7  gpu_busy 22.4 ms
+   decode batch 5, mixed kv     launch    41.3  total    43.1  max    57.3  gpu_busy 23.9 ms
+   decode batch 6, mixed kv     launch    39.6  total    41.4  max    45.4  gpu_busy 25.4 ms
+   decode batch 7, mixed kv     launch    39.8  total    41.6  max    58.2  gpu_busy 28.2 ms
+   decode batch 8, mixed kv     launch    40.8  total    42.7  max    46.3  gpu_busy 29.9 ms
+   stack 8 caches               launch    17.2  total    17.2  max    18.2  gpu_busy 5.3 ms
+   prefill 32                   launch    63.7  total    65.8  max    87.3  gpu_busy 22.0 ms
+   prefill 64                   launch    63.3  total    65.4  max    78.1  gpu_busy 23.6 ms
+   prefill 128                  launch    50.3  total    52.6  max    92.1  gpu_busy 27.3 ms
+   prefill 256                  launch    46.7  total    53.7  max    54.3  gpu_busy 47.2 ms
+   prefill 512                  launch    50.3  total   112.6  max   115.9  gpu_busy 109.6 ms
+   prefill 768                  launch    75.4  total   187.6  max   190.8  gpu_busy 183.4 ms
+   prefill 128, full logits     launch    48.2  total    50.8  max    68.1  gpu_busy 28.8 ms
+   reference: 48 requests, differs from committed oracle: none; {'differs_from_committed': [], 'positions': 1376, 'exact_ties': 5, 'gap_under_0_1': 47}
+   batch 8 chunk 128: 1 flips / 1376 positions, inexact requests ['x5'], max_shift 0.0312, median_shift 0.0000, risky 18
+       {'request': 'x5', 'position': 5, 'got': 24, 'want': 23, 'gap': 0.0}
+   batch 4 chunk 128: 1 flips / 1376 positions, inexact requests ['x5'], max_shift 0.0312, median_shift 0.0000, risky 18
+       {'request': 'x5', 'position': 5, 'got': 24, 'want': 23, 'gap': 0.0}
+   batch 2 chunk 128: 0 flips / 1376 positions, inexact requests none, max_shift 0.0469, median_shift 0.0000, risky 28
+   batch 8 chunk 256: 1 flips / 1376 positions, inexact requests ['x5'], max_shift 0.0469, median_shift 0.0000, risky 28
+       {'request': 'x5', 'position': 5, 'got': 24, 'want': 23, 'gap': 0.0}
+   batch 8 chunk 768: 1 flips / 1376 positions, inexact requests ['x5'], max_shift 0.0469, median_shift 0.0000, risky 28
+       {'request': 'x5', 'position': 5, 'got': 24, 'want': 23, 'gap': 0.0}
+### probe: done, oracle reproduced (204 s)
+ALL STAGES OK

@@ -11,7 +11,8 @@ Checks:
   2. baseline engine (queueing > 8, two release patterns) == oracle, token for token;
   3. submission.make_engine("optimized"/"ablation") == oracle;
   4. logits_to_keep=1 == full logits;
-  5. batched decode with left-padded mixed-length caches == oracle.
+  5. batched decode with left-padded mixed-length caches == oracle;
+  6. lockstep passes (engine/lockstep.py) == separate forwards.
 """
 from __future__ import annotations
 
@@ -110,6 +111,17 @@ def test_submission_matches_oracle():
         assert not compare(got, oracle), (variant, compare(got, oracle))
 
 
+def test_lockstep_logits_match_single_forwards():
+    """Prefill chunks and decodes mixed in one pass give the logits of separate Transformers forwards.
+    On CPU only near equality is expected (vector code depends on array position); the T4 probe checks bits."""
+    from bench.probe import lockstep_exactness, reference_run
+
+    s = _setup()
+    refs = {r["request_id"]: reference_run(s["model"], "cpu", r, keep_logits=True) for r in s["requests"]}
+    row = lockstep_exactness(s["model"], "cpu", [s["requests"]], refs)
+    assert not row["flips"] and row["max_logit_diff"] < 1e-3, row
+
+
 def test_last_logits_only_matches():
     from engine.oracle import HFStepper, oracle_generate
 
@@ -133,7 +145,8 @@ def test_batched_decode_matches_oracle():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "probe.json"
         assert run_probe(s["model"], small, {"burst": _oracle_tokens(), "pressure": {}}, out, device="cpu",
-                         configs=[(8, 128), (3, 256)], repeats=1, stress=stress, log=lambda m: print(f"  {m}"))
+                         configs=[(8, 128), (3, 256)], repeats=1, stress=stress,
+                         log=lambda m: print(f"  {m}"))["ok"]
         result = json.loads(out.read_text(encoding="utf-8"))
     for row in result["exactness"]:
         assert not row["flips"] and row["max_shift"] < 0.01, row

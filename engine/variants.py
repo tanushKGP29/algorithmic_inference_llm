@@ -2,10 +2,9 @@
 
 `baseline`  — reference engine (engine/baseline.py), the report's comparison point.
 `optimized` — what submission.make_engine(ctx, "optimized") returns; scored by the judge.
-`ablation`  — optimized with one mechanism disabled/replaced, for the controlled comparison.
+`ablation`  — the optimized engine with lockstep passes disabled: same schedule, one forward per item.
 
-Until the optimized engine exists, `optimized` and `ablation` are the reference engine: a safe
-fallback that is exact and scores baseline parity.
+Fallback: pointing `optimized` at `_reference` restores an exact engine at baseline speed.
 """
 from __future__ import annotations
 
@@ -13,6 +12,8 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from engine.baseline import BaselineEngine
+from engine.lockstep import LockstepRunner
+from engine.optimized import OptimizedEngine
 from engine.oracle import HFStepper
 
 VARIANTS = ("baseline", "optimized", "ablation")
@@ -24,10 +25,15 @@ def _reference(context: Any) -> BaselineEngine:
                           max_active=context.max_active)
 
 
+def _optimized(context: Any, lockstep: bool) -> OptimizedEngine:
+    return OptimizedEngine(LockstepRunner(context.target, context.device), max_active=context.max_active,
+                           lockstep=lockstep)
+
+
 _BUILDERS: dict[str, Callable[[Any], Any]] = {
     "baseline": _reference,
-    "optimized": _reference,  # TODO: replace with the optimized engine
-    "ablation": _reference,   # TODO: optimized engine with one mechanism disabled
+    "optimized": lambda context: _optimized(context, lockstep=True),
+    "ablation": lambda context: _optimized(context, lockstep=False),
 }
 
 

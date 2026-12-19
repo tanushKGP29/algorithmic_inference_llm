@@ -9,9 +9,11 @@ Stages (the target model is loaded once):
   2. oracle    reference tokens for all 24 public requests. If results/oracle-public.json exists the new
                tokens are compared with it and written to results/oracle-rerun.json (the committed
                reference is never overwritten); otherwise they become results/oracle-public.json.
-  3. check     untimed exactness + contract for baseline, optimized, ablation (two release patterns)
-  4. probe     forward timings and FP16 exactness of batched decode / larger chunks (bench/probe.py);
-               also re-derives the public oracle tokens, so it can replace the oracle stage
+  3. probe     forward timings and bitwise exactness of lockstep passes (bench/probe.py); also
+               re-derives the public oracle tokens, so it can replace the oracle stage
+  4. check     untimed exactness + contract for optimized and ablation (two release patterns), on the
+               public requests and, after a probe, on its 24 stress requests. The baseline's exactness
+               is covered by the practice table.
   5. practice  timed experiment: 3 variants x 2 workloads x 3 trials -> results/practice.json
                (resumes: variants already complete in that file are kept)
 
@@ -28,9 +30,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-STAGES = ("tests", "oracle", "check", "probe", "practice")
+STAGES = ("tests", "oracle", "probe", "check", "practice")
 VARIANTS = ("baseline", "optimized", "ablation")
-TEST_MODULES = ("tests.test_oracle", "tests.test_baseline", "tests.test_driver", "tests.test_submission")
+TEST_MODULES = ("tests.test_oracle", "tests.test_baseline", "tests.test_driver", "tests.test_submission",
+                "tests.test_optimized")
 
 
 def main() -> None:
@@ -112,25 +115,29 @@ def main() -> None:
 
     reference = json.loads(reference_path.read_text(encoding="utf-8"))["token_ids"]
 
+    check_inputs, check_reference = dict(inputs), dict(reference)
+    if "probe" in stages:
+        from bench.probe import run_probe
+
+        t0 = time.time()
+        probe = run_probe(ctx.target, inputs, reference, args.results / "probe.json", configs=(),
+                          log=lambda m: log(f"   {m}"))
+        record("probe", "oracle reproduced, lockstep exact" if probe["ok"]
+               else "ORACLE DIFFERS or LOCKSTEP FLIPS TOKENS (see above)", time.time() - t0)
+        all_ok &= probe["ok"]
+        check_inputs["stress"] = probe["stress"]
+        check_reference["stress"] = probe["stress_tokens"]
+
     if "check" in stages:
         from engine.check import check_engine
         from engine.variants import engine_factory
 
         t0 = time.time()
-        results = {v: check_engine(engine_factory(ctx, v), inputs, reference, v, log=lambda m: log(f"   {m}"))
-                   for v in variants}
+        results = {v: check_engine(engine_factory(ctx, v), check_inputs, check_reference, v, log=lambda m: log(f"   {m}"))
+                   for v in variants if v != "baseline"}
         record("check", "all exact" if all(results.values())
                else f"INEXACT: {[v for v, ok in results.items() if not ok]}", time.time() - t0)
         all_ok &= all(results.values())
-
-    if "probe" in stages:
-        from bench.probe import run_probe
-
-        t0 = time.time()
-        ok = run_probe(ctx.target, inputs, reference, args.results / "probe.json", log=lambda m: log(f"   {m}"))
-        record("probe", "done, oracle reproduced" if ok else "done, ORACLE DIFFERS from committed reference",
-               time.time() - t0)
-        all_ok &= ok
 
     if "practice" in stages:
         from bench.metrics import format_table, summarize

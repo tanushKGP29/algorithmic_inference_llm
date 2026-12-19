@@ -1,4 +1,4 @@
-"""Adapter checks without a model. Run with `python -m tests.test_submission`."""
+"""Adapter checks without model weights (needs torch). Run with `python -m tests.test_submission`."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -7,7 +7,8 @@ import submission
 
 
 def _ctx():
-    return SimpleNamespace(target=object(), device="cpu", eos_id=0, max_active=8)
+    config = SimpleNamespace(layer_types=["full_attention"], _attn_implementation="sdpa")
+    return SimpleNamespace(target=SimpleNamespace(config=config), device="cpu", eos_id=0, max_active=8)
 
 
 def test_both_variants_build_fresh_engines():
