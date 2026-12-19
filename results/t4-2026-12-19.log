@@ -1,0 +1,30 @@
+# Excerpt of results/run_all.log, Colab T4 session at commit bbb1fd1 (stages tests, probe, check, practice).
+# All 20 unit tests passed. Raw timings of the practice stage: results/practice.json.
+   decode single, kv 128        launch    31.7  total    34.5  max    47.8  gpu_busy 17.0 ms
+   decode single, kv 768        launch    40.0  total    42.2  max    46.1  gpu_busy 19.8 ms
+   lockstep 1 decode + 0 chunk  launch    51.3  total    51.3  max    53.4  gpu_busy 20.2 ms
+   lockstep 2 decode + 0 chunk  launch    89.2  total    89.3  max    99.3  gpu_busy 35.5 ms
+   lockstep 4 decode + 0 chunk  launch   108.2  total   108.3  max   130.1  gpu_busy 68.2 ms
+   lockstep 8 decode + 0 chunk  launch   184.6  total   184.7  max   210.5  gpu_busy 132.2 ms
+   lockstep 0 decode + 1 chunk  launch    46.1  total    46.3  max    54.0  gpu_busy 23.6 ms
+   lockstep 0 decode + 4 chunk  launch    86.9  total   108.4  max   122.2  gpu_busy 96.8 ms
+   lockstep 4 decode + 1 chunk  launch   126.8  total   126.8  max   137.2  gpu_busy 90.3 ms
+   lockstep 4 decode + 2 chunk  launch   142.4  total   142.4  max   156.2  gpu_busy 114.9 ms
+   lockstep 7 decode + 1 chunk  launch   185.7  total   185.7  max   199.1  gpu_busy 140.3 ms
+   reference: 48 requests, differs from committed oracle: none; {'differs_from_committed': [], 'positions': 1376, 'exact_ties': 5, 'gap_under_0_1': 47}
+   lockstep: 1376/1376 positions bitwise equal, max logit diff 0.00000, 0 flips
+### probe: oracle reproduced, lockstep exact (141 s)
+### check: all exact (248 s)   (optimized and ablation; 24 public + 24 stress requests, two release patterns)
+
+burst
+  variant     exact_fraction_min         makespan_ms         p95_ttft_ms    p95_worst_gap_ms  peak_allocated_mib              trials
+  baseline                 1.000           13795.278            9901.645                   -            3071.311                   3
+  optimized                1.000            8309.790            4715.636                   -            3293.528                   3
+  ablation                 1.000           16858.570           10956.679                   -            3240.174                   3
+
+pressure
+  variant     exact_fraction_min         makespan_ms         p95_ttft_ms    p95_worst_gap_ms  peak_allocated_mib              trials
+  baseline                 1.000           16500.577           14697.118             503.985            3081.045                   3
+  optimized                1.000            9661.232            7906.885             254.971            3700.821                   3
+  ablation                 1.000           20336.105           17535.953             634.739            3646.271                   3
+### practice: wrote results/practice.json (261 s)

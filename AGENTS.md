@@ -160,6 +160,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `tests/test_optimized.py` | Fake-model tests: oracle equality under queueing/shared prefixes, every stream advances each step, prefix reuse counts, ablation differs only in forwards |
 | `engine/batching.py` | Plain (left-padded) batched decode, **rejected**: flips a token on T4. Used only by the probe; `greedy_tokens` is used by lockstep |
 | `bench/probe.py` | T4 probe (`run_all --stages probe` → `results/probe.json`): lockstep pass timings and bitwise logit comparison with the oracle path on 24 public + 24 stress prompts; plain batching via `configs=CONFIGS` |
+| `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit bbb1fd1 |
 | `results/t4-2026-12-18.log` | T4 evidence: baseline timings, plain-batching speed and its token flip |
 | `tests/test_submission.py` | Adapter builds fresh engines for both variants, rejects others (no torch) |
 | `tests/test_real_model.py` | CPU real-model checks with Qwen2.5-0.5B FP32: cached chunked path == one no-cache full forward; baseline/submission/last-logits-only == oracle. `python -m tests.test_real_model` (~3 min) |
@@ -203,6 +204,12 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-18: Optimized engine (lockstep passes + prefix reuse) and ablation written and wired into
   `submission.py`. All CPU tests pass. **Not yet run on T4**: bitwise exactness and speed unverified there.
   Next: `python -m bench.run_all --stages tests,probe,check,practice`.
+- 2026-12-19 (T4, commit bbb1fd1, `results/t4-2026-12-19.log`, `results/practice.json`): lockstep is **bitwise
+  exact** (1376/1376 positions, 48 prompts) and every variant is exact on all traces. Medians baseline →
+  optimized (ablation): Burst p95 TTFT 9902 → **4716** (10957) ms = 2.10×; Pressure p95 worst gap 504 → **255**
+  (635) ms = 1.98×; makespan and TTFT guards pass easily. Optimized passes are limited by CPU launch time
+  (~30 + 19 ms per item; 8 items: 185 ms launch, 132–140 ms GPU busy).
+- Simulation with these costs on 32 random envelope traces: ~19.8 Burst / ~19.1 Pressure points on average.
 - **Not started:** root README/requirements, report.
 
 ## 11. Decisions log (append; newest last)
@@ -231,8 +238,11 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - Plain batched decode rejected: different GEMM shapes shift FP16 logits by up to 0.047 and 1–2% of positions
   have a top-2 gap that small. Lockstep keeps per-item shapes instead, trading some GPU time for exactness.
 - Final prefill chunk computes logits for the whole chunk (oracle's lm_head shape); other chunks skip lm_head.
-- `PASS_BUDGET = 8` came from a simulation with measured HF costs and an *assumed* lockstep launch cost
-  (9–14 ms per item). Revisit it with the probe's lockstep timings.
+- `PASS_BUDGET = 8` came from a simulation; re-simulated with the measured launch cost (~19 ms per item) it is
+  still as good as 6 or 10 within noise.
+- The ablation is slower than the baseline (unshared lockstep passes of one item cost more launch time than a
+  Transformers forward, and it runs more chunks per step). Worth explaining in the report.
+- Any change to engine/, submission.py or the driver invalidates `results/practice.json`: rerun it on the T4.
 - If lockstep turns out inexact on T4, set `optimized` to `_reference` in `engine/variants.py` (parity, 50/70).
 - `run_all` never overwrites the committed `results/oracle-public.json`; reruns go to `oracle-rerun.json`.
 - `--resume` only keeps trials whose environment and `code_fingerprint` (engine/, submission.py, driver)
@@ -249,8 +259,10 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 0. ~~Run the oracle on T4 (both modes), commit reference tokens~~ done.
 1. ~~Baseline engine per §5~~ written; confirm on T4 with `python -m engine.check --variant baseline`.
 2. ~~Practice driver per §6~~ written; run on T4: `python -m bench.run_practice --variants baseline`.
-3. T4 session: `python -m bench.run_all --stages tests,probe,check,practice`; download `results/practice.json`.
-4. If lockstep is bitwise exact and ≥ 2× faster: keep. Possible extra: launch prefill while decodes run.
+3. ~~T4 session with optimized and ablation~~ done, exact and ~2×.
+4. Optional: cut per-item launch cost in `engine/lockstep.py` (e.g. direct `torch.mm`, adding biases once on the
+   joined tensor, calling SDPA directly). ≤ 15 ms per item should give a safe margin above 2×. Needs a new T4
+   run of probe, check and practice.
 5. Root `README.md` with the one reproduce command; root `requirements.txt`.
 
 ## 13. Conventions for agents
