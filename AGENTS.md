@@ -163,6 +163,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `bench/edge.py` | Edge-case exactness: 16 adversarial traces within the hidden envelope (1-token prompts, chunk boundaries, 24 at once, near-matching prefixes, budget 1, irregular arrivals, random) through the real driver, simulated and real clock, tokens + bitwise logits vs the oracle. T4: `run_all --stages edge` → `results/edge.json`; CPU logic run: `python -m bench.edge --cpu` |
 | `tests/test_edge.py` | Fake-model run of the full-size edge traces; also checks that three deliberately broken engines are caught |
 | `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit bbb1fd1 |
+| `results/edge.json`, `results/t4-2026-12-20.log` | T4 edge-case run at commit fb02c20: all exact, bitwise equal |
 | `results/t4-2026-12-18.log` | T4 evidence: baseline timings, plain-batching speed and its token flip |
 | `tests/test_submission.py` | Adapter builds fresh engines for both variants, rejects others (no torch) |
 | `tests/test_real_model.py` | CPU real-model checks with Qwen2.5-0.5B FP32: cached chunked path == one no-cache full forward; baseline/submission/last-logits-only == oracle. `python -m tests.test_real_model` (~3 min) |
@@ -214,8 +215,10 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - Simulation with these costs on 32 random envelope traces: ~19.8 Burst / ~19.1 Pressure points on average.
 - 2026-12-20: Edge-case suite written (`bench/edge.py`). CPU run with the real 0.5B model (FP32, outputs capped at 5,
   12 traces, 190 requests, 798 tokens, optimized, simulated clock): all tokens exact. The T4 stage was rehearsed end to end with a tiny
-  random model. **Not yet run on T4 (1.5B, FP16)**: `python -m bench.run_all --stages tests,edge` (16 traces, 252 requests,
-  6762 tokens). `practice.json` is still valid (engine code unchanged).
+  random model. `practice.json` is still valid (engine code unchanged).
+- 2026-12-20 (T4, commit fb02c20, `results/edge.json`, `results/t4-2026-12-20.log`): **edge cases pass on the 1.5B FP16 target.**
+  16 traces, 252 requests, 6762 tokens, simulated and real clock: all exact, 6752/6752 compared logits rows bitwise equal (the other
+  10 tokens came from prefix reuse). Longest timed replay: 43.8 s of the 90 s limit (24 requests of 768 + 64 tokens at t=0).
 - **Not started:** root README/requirements, report.
 
 ## 11. Decisions log (append; newest last)
