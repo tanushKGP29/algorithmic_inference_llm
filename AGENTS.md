@@ -219,12 +219,14 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-20 (T4, commit fb02c20, `results/edge.json`, `results/t4-2026-12-20.log`): **edge cases pass on the 1.5B FP16 target.**
   16 traces, 252 requests, 6762 tokens, simulated and real clock: all exact, 6752/6752 compared logits rows bitwise equal (the other
   10 tokens came from prefix reuse). Longest timed replay: 43.8 s of the 90 s limit (24 requests of 768 + 64 tokens at t=0).
-- **Not started:** root README/requirements, report.
+- 2026-12-20: Root `README.md` (ours, replaces the organizer's) and empty `requirements.txt` written.
+- **Not started:** `report.pdf` (written by the team).
 
 ## 11. Decisions log (append; newest last)
 
 - Handoff lives in `AGENTS.md`; `CLAUDE.md` imports it. Do not fork context into other files.
-- Organizer `README.md` will be replaced by our own README before submission (keep kit docs as `*.md` specs).
+- Organizer `README.md` was replaced by our own (kit docs stay as `*.md` specs). Its results table is copied from
+  `results/practice.json`: update both together.
 - Oracle tie-break is explicit (first index equal to the max, compared in the logits' own dtype — FP16
   ties happen), not reliant on `torch.argmax` semantics. Oracle never forwards after the last token.
 - Oracle default computes logits for every chunk position (plain `model(input_ids, past_key_values)`);
@@ -274,7 +276,8 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 4. Optional: cut per-item launch cost in `engine/lockstep.py` (e.g. direct `torch.mm`, adding biases once on the
    joined tensor, calling SDPA directly). ≤ 15 ms per item should give a safe margin above 2×. Needs a new T4
    run of probe, check and practice.
-5. Root `README.md` with the one reproduce command; root `requirements.txt`.
+5. ~~Root `README.md` with the one reproduce command; root `requirements.txt`~~ done.
+6. `report.pdf` (team's own words; agents may supply tables and charts). Then make the repo public and submit URL + SHA.
 
 ## 13. Conventions for agents
 

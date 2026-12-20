@@ -1,0 +1,2 @@
+# No dependencies beyond the pinned T4 environment installed by benchmark/setup_t4.py
+# (PyTorch 2.12.0+cu126, Transformers 5.15.1).
