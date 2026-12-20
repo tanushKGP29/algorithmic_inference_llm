@@ -14,7 +14,9 @@ Stages (the target model is loaded once):
   4. check     untimed exactness + contract for optimized and ablation (two release patterns), on the
                public requests and, after a probe, on its 24 stress requests. The baseline's exactness
                is covered by the practice table.
-  5. practice  timed experiment: 3 variants x 2 workloads x 3 trials -> results/practice.json
+  5. edge      optimized engine on adversarial traces (bench/edge.py): 1-token prompts, chunk boundaries,
+               24 at once, near-matching prefixes, irregular arrivals, random traces -> results/edge.json
+  6. practice  timed experiment: 3 variants x 2 workloads x 3 trials -> results/practice.json
                (resumes: variants already complete in that file are kept)
 
 Progress is appended to results/run_all.log and stage outcomes to results/run_all-status.json,
@@ -30,10 +32,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-STAGES = ("tests", "oracle", "probe", "check", "practice")
+STAGES = ("tests", "oracle", "probe", "check", "edge", "practice")
 VARIANTS = ("baseline", "optimized", "ablation")
 TEST_MODULES = ("tests.test_oracle", "tests.test_baseline", "tests.test_driver", "tests.test_submission",
-                "tests.test_optimized")
+                "tests.test_optimized", "tests.test_edge")
 
 
 def main() -> None:
@@ -138,6 +140,20 @@ def main() -> None:
         record("check", "all exact" if all(results.values())
                else f"INEXACT: {[v for v, ok in results.items() if not ok]}", time.time() - t0)
         all_ok &= all(results.values())
+
+    if "edge" in stages:
+        from bench.edge import build_traces, model_oracle, run_edge
+        from bench.run_practice import code_fingerprint, environment
+        from engine.variants import engine_factory
+
+        t0 = time.time()
+        header = {"environment": environment(), "code_fingerprint": code_fingerprint()}
+        edge = run_edge(engine_factory(ctx, "optimized"), model_oracle(ctx.target, "cuda"), build_traces(inputs),
+                        timed=True, log=lambda m: log(f"   {m}"), eos=ctx.eos_id,
+                        save=lambda r: write_json(args.results / "edge.json", {**header, **r}))
+        record("edge", "INEXACT (see above)" if not edge["exact"] else "all exact, logits bitwise equal"
+               if edge["bitwise"] else "tokens exact, but SOME LOGITS DIFFER (see above)", time.time() - t0)
+        all_ok &= edge["exact"] and edge["bitwise"]
 
     if "practice" in stages:
         from bench.metrics import format_table, summarize

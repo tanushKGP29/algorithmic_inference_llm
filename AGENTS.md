@@ -154,12 +154,14 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `bench/driver.py` | Timed replay per §6 (`replay(engine, requests, clock=, sleep=)`): due-release ordering, idle sleep, Pressure trigger, emit contract, 90 s limit. No torch; clock injectable |
 | `bench/metrics.py` | evaluation.md metrics (nearest-rank p95 TTFT, makespan, steady worst-gap p95, exact fraction); `python -m bench.metrics results/practice.json` prints the table |
 | `bench/run_practice.py` | T4 experiment: warmup + 3 fresh timed trials per variant/workload → `results/practice.json` (rewritten after each variant). `baseline` = engine/baseline.py; `optimized`/`ablation` = `submission.make_engine` |
-| `bench/run_all.py` | **One-shot T4 session**: `python -m bench.run_all` = tests → oracle (compares with committed reference, writes `results/oracle-rerun.json`) → probe → untimed check of optimized/ablation (public + stress) → practice (resumable). Logs to `results/run_all.log`, stage outcomes to `results/run_all-status.json` |
+| `bench/run_all.py` | **One-shot T4 session**: `python -m bench.run_all` = tests → oracle (compares with committed reference, writes `results/oracle-rerun.json`) → probe → untimed check of optimized/ablation (public + stress) → edge-case traces → practice (resumable). Logs to `results/run_all.log`, stage outcomes to `results/run_all-status.json` |
 | `engine/lockstep.py` | **The mechanism.** `LockstepRunner.run(items)`: one walk over the layers for all decodes and prefill chunks; element-wise ops shared, linear/attention/RMSNorm-mean per item in the oracle's shapes |
 | `engine/optimized.py` | `OptimizedEngine`: all decodes + prefill chunks within `PASS_BUDGET` in one lockstep pass per step; exact prefix reuse at chunk boundaries; `lockstep=False` is the ablation |
 | `tests/test_optimized.py` | Fake-model tests: oracle equality under queueing/shared prefixes, every stream advances each step, prefix reuse counts, ablation differs only in forwards |
 | `engine/batching.py` | Plain (left-padded) batched decode, **rejected**: flips a token on T4. Used only by the probe; `greedy_tokens` is used by lockstep |
 | `bench/probe.py` | T4 probe (`run_all --stages probe` → `results/probe.json`): lockstep pass timings and bitwise logit comparison with the oracle path on 24 public + 24 stress prompts; plain batching via `configs=CONFIGS` |
+| `bench/edge.py` | Edge-case exactness: 16 adversarial traces within the hidden envelope (1-token prompts, chunk boundaries, 24 at once, near-matching prefixes, budget 1, irregular arrivals, random) through the real driver, simulated and real clock, tokens + bitwise logits vs the oracle. T4: `run_all --stages edge` → `results/edge.json`; CPU logic run: `python -m bench.edge --cpu` |
+| `tests/test_edge.py` | Fake-model run of the full-size edge traces; also checks that three deliberately broken engines are caught |
 | `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit bbb1fd1 |
 | `results/t4-2026-12-18.log` | T4 evidence: baseline timings, plain-batching speed and its token flip |
 | `tests/test_submission.py` | Adapter builds fresh engines for both variants, rejects others (no torch) |
@@ -210,6 +212,10 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   (635) ms = 1.98×; makespan and TTFT guards pass easily. Optimized passes are limited by CPU launch time
   (~30 + 19 ms per item; 8 items: 185 ms launch, 132–140 ms GPU busy).
 - Simulation with these costs on 32 random envelope traces: ~19.8 Burst / ~19.1 Pressure points on average.
+- 2026-12-20: Edge-case suite written (`bench/edge.py`). CPU run with the real 0.5B model (FP32, outputs capped at 5,
+  12 traces, 190 requests, 798 tokens, optimized, simulated clock): all tokens exact. The T4 stage was rehearsed end to end with a tiny
+  random model. **Not yet run on T4 (1.5B, FP16)**: `python -m bench.run_all --stages tests,edge` (16 traces, 252 requests,
+  6762 tokens). `practice.json` is still valid (engine code unchanged).
 - **Not started:** root README/requirements, report.
 
 ## 11. Decisions log (append; newest last)
@@ -243,6 +249,8 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - The ablation is slower than the baseline (unshared lockstep passes of one item cost more launch time than a
   Transformers forward, and it runs more chunks per step). Worth explaining in the report.
 - Any change to engine/, submission.py or the driver invalidates `results/practice.json`: rerun it on the T4.
+- Edge traces live in `bench/`, not `engine/`, so adding or changing them does not invalidate `practice.json`.
+  The edge stage checks only `optimized` (the variant the judge scores).
 - If lockstep turns out inexact on T4, set `optimized` to `_reference` in `engine/variants.py` (parity, 50/70).
 - `run_all` never overwrites the committed `results/oracle-public.json`; reruns go to `oracle-rerun.json`.
 - `--resume` only keeps trials whose environment and `code_fingerprint` (engine/, submission.py, driver)
