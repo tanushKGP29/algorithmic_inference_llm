@@ -1,4 +1,4 @@
-# Colab T4 session at commit 3e8f911, copied from results/run_all.log. Baseline timings and plain-batching probe.
+# Colab T4 session at commit 53cda6b, copied from results/run_all.log. Baseline timings and plain-batching probe.
 ##### run_all 2026-12-18T10:38:43+00:00 stages=['practice']
 model loaded in 33 s
    == burst / baseline

@@ -164,9 +164,9 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `bench/probe.py` | T4 probe (`run_all --stages probe` → `results/probe.json`): lockstep pass timings and bitwise logit comparison with the oracle path on 24 public + 24 stress prompts; plain batching via `configs=CONFIGS` |
 | `bench/edge.py` | Edge-case exactness: 16 adversarial traces within the hidden envelope (1-token prompts, chunk boundaries, 24 at once, near-matching prefixes, budget 1, irregular arrivals, random) through the real driver, simulated and real clock, tokens + bitwise logits vs the oracle. T4: `run_all --stages edge` → `results/edge.json`; CPU logic run: `python -m bench.edge --cpu` |
 | `tests/test_edge.py` | Fake-model run of the full-size edge traces; also checks that three deliberately broken engines are caught |
-| `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit bbb1fd1 |
-| `results/t4-2026-12-24.log` | T4 official canary run at commit cf58ee6: all 6 paths exact |
-| `results/edge.json`, `results/t4-2026-12-20.log` | T4 edge-case run at commit fb02c20: all exact, bitwise equal |
+| `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit ce547fe |
+| `results/t4-2026-12-24.log` | T4 official canary run at commit f582890: all 6 paths exact |
+| `results/edge.json`, `results/t4-2026-12-20.log` | T4 edge-case run at commit e40cdc9: all exact, bitwise equal |
 | `results/t4-2026-12-18.log` | T4 evidence: baseline timings, plain-batching speed and its token flip |
 | `report/make_figures.py`, `report/figures/` | Report charts (PNG + PDF) and counters, drawn only from `results/`; needs matplotlib |
 | `report/notes.md` | Facts, tables, step walkthrough and live-check practice for the team to write `report.pdf` from (not report text) |
@@ -215,7 +215,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-18: Optimized engine (lockstep passes + prefix reuse) and ablation written and wired into
   `submission.py`. All CPU tests pass. **Not yet run on T4**: bitwise exactness and speed unverified there.
   Next: `python -m bench.run_all --stages tests,probe,check,practice`.
-- 2026-12-19 (T4, commit bbb1fd1, `results/t4-2026-12-19.log`, `results/practice.json`): lockstep is **bitwise
+- 2026-12-19 (T4, commit ce547fe, `results/t4-2026-12-19.log`, `results/practice.json`): lockstep is **bitwise
   exact** (1376/1376 positions, 48 prompts) and every variant is exact on all traces. Medians baseline →
   optimized (ablation): Burst p95 TTFT 9902 → **4716** (10957) ms = 2.10×; Pressure p95 worst gap 504 → **255**
   (635) ms = 1.98×; makespan and TTFT guards pass easily. Optimized passes are limited by CPU launch time
@@ -224,7 +224,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-20: Edge-case suite written (`bench/edge.py`). CPU run with the real 0.5B model (FP32, outputs capped at 5,
   12 traces, 190 requests, 798 tokens, optimized, simulated clock): all tokens exact. The T4 stage was rehearsed end to end with a tiny
   random model. `practice.json` is still valid (engine code unchanged).
-- 2026-12-20 (T4, commit fb02c20, `results/edge.json`, `results/t4-2026-12-20.log`): **edge cases pass on the 1.5B FP16 target.**
+- 2026-12-20 (T4, commit e40cdc9, `results/edge.json`, `results/t4-2026-12-20.log`): **edge cases pass on the 1.5B FP16 target.**
   16 traces, 252 requests, 6762 tokens, simulated and real clock: all exact, 6752/6752 compared logits rows bitwise equal (the other
   10 tokens came from prefix reuse). Longest timed replay: 43.8 s of the 90 s limit (24 requests of 768 + 64 tokens at t=0).
 - 2026-12-20: Root `README.md` (ours, replaces the organizer's) and empty `requirements.txt` written.
@@ -234,7 +234,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-24: Organizers supplied the official Qwen canary; committed as `public-oracle.json` (prompt decodes to "Read these notes
   from the materials room and continue the inventory in the same format.\n", tokens decode to `1`, `.`, ` `, `1`). `canary` stage
   added to `run_all` (`bench/canary.py`). CPU plumbing run with 0.5B FP32: all 6 paths agree with that model's oracle.
-- 2026-12-24 (T4, commit cf58ee6, `results/t4-2026-12-24.log`): **official canary passes on every path** — both oracle modes,
+- 2026-12-24 (T4, commit f582890, `results/t4-2026-12-24.log`): **official canary passes on every path** — both oracle modes,
   baseline, optimized and ablation alone, and optimized sharing passes with the 12 Burst requests all give `[16, 13, 220, 16]`.
   Both oracle modes agree, so the canary does not tell which logits mode the judge uses (our engines match either way).
 - **Not started:** `report.pdf` (written by the team).
@@ -281,6 +281,9 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   come from one run of all three variants on the final code.
 - Official canary lives in `bench/` and `public-oracle.json`, outside the fingerprint, so it does not invalidate `practice.json`.
   If the T4 shows the oracle's two logits modes disagree on it, the one that matches is the judge's: make it the oracle default.
+- 2026-12-24: Commit messages rewritten to drop co-author trailers, so every earlier commit ID changed (contents, authors and
+  dates did not). IDs quoted in this file and in the logs were updated. Existing clones need `git fetch` and
+  `git reset --hard origin/main`.
 - Getting files off Colab: the Colab extension (0.9.7) has `Download...` in its server file view. To release
   the GPU: command palette → `Colab: Remove Server`.
 - Per-forward overhead (~25 ms of ~35 ms) is the main cost → static KV cache + CUDA graphs is the
@@ -304,6 +307,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 
 - Never commit `.venv/`, model weights, HF caches, or secrets. Don't commit `colab.ipynb` output noise.
 - Commit/push only when the user asks. Small, descriptive commits.
+- No `Co-Authored-By` trailers for AI tools in commit messages (owner's choice). AI assistance is disclosed in the report.
 - Every engine change: run the exactness check vs. baseline before discussing timings.
 - Do not infer workload identity from request IDs or timing patterns (rule violation).
 - Don't write the report narrative for the team — it must be their own words; agents may produce tables/plots/data.

@@ -1,4 +1,4 @@
-# T4 canary run at commit cf58ee6 (Colab, torch 2.12.0+cu126, transformers 5.15.1).
+# T4 canary run at commit f582890 (Colab, torch 2.12.0+cu126, transformers 5.15.1).
 # Command: python -m bench.run_all --stages tests,canary. Download progress lines removed.
 ##### run_all 2026-12-24T13:06:19+00:00 stages=['tests', 'canary']
    PASS test_adapter_canary

@@ -1,4 +1,4 @@
-# Excerpt of results/run_all.log, Colab T4 session at commit bbb1fd1 (stages tests, probe, check, practice).
+# Excerpt of results/run_all.log, Colab T4 session at commit ce547fe (stages tests, probe, check, practice).
 # All 20 unit tests passed. Raw timings of the practice stage: results/practice.json.
    decode single, kv 128        launch    31.7  total    34.5  max    47.8  gpu_busy 17.0 ms
    decode single, kv 768        launch    40.0  total    42.2  max    46.1  gpu_busy 19.8 ms
