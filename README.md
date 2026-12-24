@@ -4,6 +4,8 @@ A local inference engine for Qwen2.5-1.5B (FP16) on a single Colab NVIDIA T4, bu
 It serves up to eight requests at once and shortens both the wait for a first token and the stalls in running
 streams, while producing exactly the tokens that each request would get if it ran alone.
 
+The design, measurements and analysis are written up in [report.pdf](report.pdf).
+
 ## Reproduce the results
 
 Select a Colab **T4** runtime, then run:

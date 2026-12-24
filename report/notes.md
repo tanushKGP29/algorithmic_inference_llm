@@ -165,8 +165,8 @@ explain best. The first two fit together well.
 ### Why Pressure landed at about 2× (supports A or D)
 - The 19 December probe gives a pass cost of about **30 ms plus 19 ms per request**: 51 ms for one request, 108 ms for
   four, 185 ms for eight. The GPU is busy for 132 of those 185 ms ([19 December log](../results/t4-2026-12-19.log)).
-- A full pass of 8 requests (or 7 plus a chunk) therefore takes about 185 ms, against about 360 ms for a full baseline
-  step: 356–362 / 185 ≈ 1.92–1.96×. That is why the Pressure gap sits right at the 2× line rather than above it.
+- A full pass of 8 requests (or 7 plus a chunk) therefore takes about 185 ms, against about 368 ms for a full baseline
+  step in the same session (8 forwards × 46 ms): 368 / 185 ≈ 1.99×. That is why the Pressure gap sits right at the 2× line rather than above it.
 - Smaller passes are faster: Pressure step 5 had 6 requests (4 tokens and 2 chunks) and took 151 ms.
 
 ### C. Regression: the first requests wait longer
