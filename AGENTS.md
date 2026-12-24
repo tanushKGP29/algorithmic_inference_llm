@@ -165,6 +165,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `bench/edge.py` | Edge-case exactness: 16 adversarial traces within the hidden envelope (1-token prompts, chunk boundaries, 24 at once, near-matching prefixes, budget 1, irregular arrivals, random) through the real driver, simulated and real clock, tokens + bitwise logits vs the oracle. T4: `run_all --stages edge` → `results/edge.json`; CPU logic run: `python -m bench.edge --cpu` |
 | `tests/test_edge.py` | Fake-model run of the full-size edge traces; also checks that three deliberately broken engines are caught |
 | `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit bbb1fd1 |
+| `results/t4-2026-12-24.log` | T4 official canary run at commit cf58ee6: all 6 paths exact |
 | `results/edge.json`, `results/t4-2026-12-20.log` | T4 edge-case run at commit fb02c20: all exact, bitwise equal |
 | `results/t4-2026-12-18.log` | T4 evidence: baseline timings, plain-batching speed and its token flip |
 | `report/make_figures.py`, `report/figures/` | Report charts (PNG + PDF) and counters, drawn only from `results/`; needs matplotlib |
@@ -233,7 +234,9 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 - 2026-12-24: Organizers supplied the official Qwen canary; committed as `public-oracle.json` (prompt decodes to "Read these notes
   from the materials room and continue the inventory in the same format.\n", tokens decode to `1`, `.`, ` `, `1`). `canary` stage
   added to `run_all` (`bench/canary.py`). CPU plumbing run with 0.5B FP32: all 6 paths agree with that model's oracle.
-  **Not yet run on the T4** — next: `python -m bench.run_all --stages tests,canary` (model load + about a minute).
+- 2026-12-24 (T4, commit cf58ee6, `results/t4-2026-12-24.log`): **official canary passes on every path** — both oracle modes,
+  baseline, optimized and ablation alone, and optimized sharing passes with the 12 Burst requests all give `[16, 13, 220, 16]`.
+  Both oracle modes agree, so the canary does not tell which logits mode the judge uses (our engines match either way).
 - **Not started:** `report.pdf` (written by the team).
 
 ## 11. Decisions log (append; newest last)
@@ -293,7 +296,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
    addmm results into the joined tensor instead of `cat`). Not adding biases separately: `F.linear` fuses the bias into
    addmm, so splitting it changes rounding. ≤ 15 ms per item should give a safe margin above 2×. Profile first; needs a
    new T4 run of probe, check, edge and practice.
-4a. Run the official canary on the T4: `python -m bench.run_all --stages tests,canary`.
+4a. ~~Run the official canary on the T4~~ done, all paths exact.
 5. ~~Root `README.md` with the one reproduce command; root `requirements.txt`~~ done.
 6. `report.pdf` (team's own words; agents may supply tables and charts). Then make the repo public and submit URL + SHA.
 
