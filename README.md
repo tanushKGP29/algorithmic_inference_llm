@@ -86,6 +86,7 @@ In `results/practice.json`, each variant also has a `diagnostics` list with step
 
 ```bash
 python -m bench.run_all --stages tests        # unit tests, about 15 s
+python -m bench.run_all --stages canary       # T4: the organizers' official canary through every token path
 python -m bench.run_all --stages probe,check  # T4: logits bit for bit, then both submitted variants
 python -m bench.run_all --stages edge         # T4: 16 edge-case traces, about 11 minutes
 ```
@@ -97,7 +98,7 @@ bitwise equal ([results/edge.json](results/edge.json), [log](results/t4-2026-12-
 ## Challenge material
 
 The organizers supplied the [problem statement](problem-statement.md), [scoring rules](evaluation.md),
-[public workloads](public-workloads.json), [token example](adapter-canary.json) and the setup scripts in
+[public workloads](public-workloads.json), [token example](adapter-canary.json), the [official Qwen canary](public-oracle.json) and the setup scripts in
 [benchmark/](benchmark/). `public-inputs.json` holds the tokenized workloads. To regenerate it:
 
 ```bash

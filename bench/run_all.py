@@ -6,17 +6,19 @@
 
 Stages (the target model is loaded once):
   1. tests     unit tests (fake model, simulated clock, torch tie-break on CUDA)
-  2. oracle    reference tokens for all 24 public requests. If results/oracle-public.json exists the new
+  2. canary    official Qwen canary (public-oracle.json, bench/canary.py): both oracle modes, every variant
+               alone, and optimized sharing passes with the public Burst requests must give its 4 tokens
+  3. oracle    reference tokens for all 24 public requests. If results/oracle-public.json exists the new
                tokens are compared with it and written to results/oracle-rerun.json (the committed
                reference is never overwritten); otherwise they become results/oracle-public.json.
-  3. probe     forward timings and bitwise exactness of lockstep passes (bench/probe.py); also
+  4. probe     forward timings and bitwise exactness of lockstep passes (bench/probe.py); also
                re-derives the public oracle tokens, so it can replace the oracle stage
-  4. check     untimed exactness + contract for optimized and ablation (two release patterns), on the
+  5. check     untimed exactness + contract for optimized and ablation (two release patterns), on the
                public requests and, after a probe, on its 24 stress requests. The baseline's exactness
                is covered by the practice table.
-  5. edge      optimized engine on adversarial traces (bench/edge.py): 1-token prompts, chunk boundaries,
+  6. edge      optimized engine on adversarial traces (bench/edge.py): 1-token prompts, chunk boundaries,
                24 at once, near-matching prefixes, irregular arrivals, random traces -> results/edge.json
-  6. practice  timed experiment: 3 variants x 2 workloads x 3 trials -> results/practice.json
+  7. practice  timed experiment: 3 variants x 2 workloads x 3 trials -> results/practice.json
                (resumes: variants already complete in that file are kept)
 
 Progress is appended to results/run_all.log and stage outcomes to results/run_all-status.json,
@@ -32,10 +34,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-STAGES = ("tests", "oracle", "probe", "check", "edge", "practice")
+STAGES = ("tests", "canary", "oracle", "probe", "check", "edge", "practice")
 VARIANTS = ("baseline", "optimized", "ablation")
 TEST_MODULES = ("tests.test_oracle", "tests.test_baseline", "tests.test_driver", "tests.test_submission",
-                "tests.test_optimized", "tests.test_edge")
+                "tests.test_optimized", "tests.test_edge", "tests.test_canary")
 
 
 def main() -> None:
@@ -99,6 +101,15 @@ def main() -> None:
     t0 = time.time()
     ctx = make_context(load_target("cuda"), "cuda")
     log(f"model loaded in {time.time() - t0:.0f} s")
+
+    if "canary" in stages:
+        from bench.canary import run_canary
+
+        t0 = time.time()
+        ok = run_canary(ctx, inputs, log=log)
+        record("canary", "all paths give the official tokens" if ok else "MISMATCH with the official canary (see above)",
+               time.time() - t0)
+        all_ok &= ok
 
     if "oracle" in stages:
         t0 = time.time()

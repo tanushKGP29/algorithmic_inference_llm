@@ -56,6 +56,8 @@ One wrong token zeroes that trace's correctness *and* its latency points. Every 
 validated token-by-token against the baseline on many prompts (short, non-aligned, 768-long, repeated
 prefixes, mixed output budgets) **on the T4**, not just locally.
 
+Official check: [public-oracle.json](public-oracle.json) — one 16-token prompt → organizers' T4 tokens `[16, 13, 220, 16]`
+(`python -m bench.run_all --stages canary`).
 Synthetic check: [adapter-canary.json](adapter-canary.json) — logits rows → expected `[5, 2, 0, 7]`
 (tie at row 2 → 2; EOS id 0 is emitted and generation continues).
 
@@ -165,6 +167,10 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `results/practice.json`, `results/t4-2026-12-19.log` | Full 3-variant practice run and log excerpt at commit bbb1fd1 |
 | `results/edge.json`, `results/t4-2026-12-20.log` | T4 edge-case run at commit fb02c20: all exact, bitwise equal |
 | `results/t4-2026-12-18.log` | T4 evidence: baseline timings, plain-batching speed and its token flip |
+| `report/make_figures.py`, `report/figures/` | Report charts (PNG + PDF) and counters, drawn only from `results/`; needs matplotlib |
+| `report/notes.md` | Facts, tables, step walkthrough and live-check practice for the team to write `report.pdf` from (not report text) |
+| `bench/canary.py` | Official canary (`public-oracle.json`): both oracle modes, every variant alone, and optimized sharing passes with the Burst requests must give its 4 tokens. T4: `run_all --stages canary` (or `python -m bench.canary`) |
+| `tests/test_canary.py` | Canary file is valid and for our target; a wrong, short or crashing path fails; engine path alone and in company (fake model) |
 | `tests/test_submission.py` | Adapter builds fresh engines for both variants, rejects others (no torch) |
 | `tests/test_real_model.py` | CPU real-model checks with Qwen2.5-0.5B FP32: cached chunked path == one no-cache full forward; baseline/submission/last-logits-only == oracle. `python -m tests.test_real_model` (~3 min) |
 | `tests/test_driver.py` | Simulated-clock tests: release order, idle wait, trigger timing, timeout, contract, metric formulas |
@@ -174,6 +180,7 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 | `benchmark/setup_t4.py`, `requirements*.txt` | Colab environment pins + verification |
 | `colab.ipynb` | Organizer notebook (cell 1 was changed locally to `git clone` this repo; not committed) |
 | `adapter-canary.json` | Synthetic correctness fixture |
+| `public-oracle.json` | Official Qwen canary from the organizers (Colab T4, torch 2.12.0+cu126, transformers 5.15.1); byte-identical to the file supplied |
 | `problem-statement.*`, `evaluation.*` | Organizer specs (md = pdf) |
 
 ## 10. Current state (update me)
@@ -220,6 +227,13 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   16 traces, 252 requests, 6762 tokens, simulated and real clock: all exact, 6752/6752 compared logits rows bitwise equal (the other
   10 tokens came from prefix reuse). Longest timed replay: 43.8 s of the 90 s limit (24 requests of 768 + 64 tokens at t=0).
 - 2026-12-20: Root `README.md` (ours, replaces the organizer's) and empty `requirements.txt` written.
+- 2026-12-21: Report material prepared in `report/`. Finding: the schedule is identical in all runs, but the worst Pressure gap
+  falls on a different token each run (slow stretches, cause unknown). Per-token medians over the 3 runs give a typical gap of
+  299 → 169 ms and a worst of 376 → 213 ms, both 1.77×, against 1.98× for the headline metric.
+- 2026-12-24: Organizers supplied the official Qwen canary; committed as `public-oracle.json` (prompt decodes to "Read these notes
+  from the materials room and continue the inventory in the same format.\n", tokens decode to `1`, `.`, ` `, `1`). `canary` stage
+  added to `run_all` (`bench/canary.py`). CPU plumbing run with 0.5B FP32: all 6 paths agree with that model's oracle.
+  **Not yet run on the T4** — next: `python -m bench.run_all --stages tests,canary` (model load + about a minute).
 - **Not started:** `report.pdf` (written by the team).
 
 ## 11. Decisions log (append; newest last)
@@ -262,6 +276,8 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
   match, so results of an older engine are never mixed with a newer one.
 - Baseline timings from the 2026-12-16 session are provisional targets. The final practice.json must
   come from one run of all three variants on the final code.
+- Official canary lives in `bench/` and `public-oracle.json`, outside the fingerprint, so it does not invalidate `practice.json`.
+  If the T4 shows the oracle's two logits modes disagree on it, the one that matches is the judge's: make it the oracle default.
 - Getting files off Colab: the Colab extension (0.9.7) has `Download...` in its server file view. To release
   the GPU: command palette → `Colab: Remove Server`.
 - Per-forward overhead (~25 ms of ~35 ms) is the main cost → static KV cache + CUDA graphs is the
@@ -273,9 +289,11 @@ incl. AI-assisted coding disclosure. Repo must be public by the deadline; submit
 1. ~~Baseline engine per §5~~ written; confirm on T4 with `python -m engine.check --variant baseline`.
 2. ~~Practice driver per §6~~ written; run on T4: `python -m bench.run_practice --variants baseline`.
 3. ~~T4 session with optimized and ablation~~ done, exact and ~2×.
-4. Optional: cut per-item launch cost in `engine/lockstep.py` (e.g. direct `torch.mm`, adding biases once on the
-   joined tensor, calling SDPA directly). ≤ 15 ms per item should give a safe margin above 2×. Needs a new T4
-   run of probe, check and practice.
+4. Optional: cut per-item launch cost in `engine/lockstep.py` (e.g. calling SDPA directly with the same inputs, writing
+   addmm results into the joined tensor instead of `cat`). Not adding biases separately: `F.linear` fuses the bias into
+   addmm, so splitting it changes rounding. ≤ 15 ms per item should give a safe margin above 2×. Profile first; needs a
+   new T4 run of probe, check, edge and practice.
+4a. Run the official canary on the T4: `python -m bench.run_all --stages tests,canary`.
 5. ~~Root `README.md` with the one reproduce command; root `requirements.txt`~~ done.
 6. `report.pdf` (team's own words; agents may supply tables and charts). Then make the repo public and submit URL + SHA.
 
